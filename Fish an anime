@@ -1,0 +1,522 @@
+local Players = game:GetService("Players")
+local VirtualUser = game:GetService("VirtualUser")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Lighting = game:GetService("Lighting")
+local player = Players.LocalPlayer
+
+-- ป้องกันการถูกเตะเมื่อไม่ได้ขยับ (Anti-AFK)
+player.Idled:Connect(function()
+	VirtualUser:CaptureController()
+	VirtualUser:ClickButton2(Vector2.new())
+end)
+
+local isGemFarmRunning = false
+local isFishingFarmRunning = false
+local autoBuyActive = false
+local autoBuyHalloweenActive = false
+local autoClickFishing = false
+local autoEquipRodActive = false
+local selectedRodName = ""
+local gemsCollected = 0
+local selectedOffers = {} -- ตัวแปรเก็บสถานะ Offer ที่เลือก
+local selectedHalloweenPacks = {} -- ตัวแปรเก็บสถานะ Halloween Pack ที่เลือก
+
+-- โหลด MacLib UI
+local MacLib = loadstring(game:HttpGet("https://github.com/biggaboy212/Maclib/releases/latest/download/maclib.txt"))()
+
+-- สร้างหน้าต่าง UI หลัก
+local Window = MacLib:Window({
+	Title = "XNXX.Hub",
+	Subtitle = "ระบบฟามต่างๆ",
+	Size = UDim2.fromOffset(868, 650),
+	DragStyle = 1,
+	DisabledWindowControls = {},
+	ShowUserInfo = true,
+	Keybind = Enum.KeyCode.RightControl,
+	AcrylicBlur = true,
+})
+
+-- ==========================================
+-- ฟังก์ชันใส่รูปภาพพื้นหลัง (ปรับให้มืดลงและอ่านง่ายขึ้น)
+-- ==========================================
+task.spawn(function()
+	task.wait(0.5)
+	local coreGui = (gethui and gethui()) or game:GetService("CoreGui")
+	
+	for _, gui in ipairs(coreGui:GetChildren()) do
+		if gui:IsA("ScreenGui") and gui:FindFirstChild("Base") then
+			local base = gui.Base
+			if not base:FindFirstChild("CustomBackgroundImage") then
+				local bg = Instance.new("ImageLabel")
+				bg.Name = "CustomBackgroundImage"
+				bg.Size = UDim2.fromScale(1, 1)
+				bg.BackgroundTransparency = 1
+				bg.Image = "rbxassetid://92559416856657"
+				bg.ImageTransparency = 0.6
+				bg.ScaleType = Enum.ScaleType.Stretch
+				bg.ZIndex = 0
+				bg.Parent = base
+				
+				local overlay = Instance.new("Frame")
+				overlay.Name = "BackgroundOverlay"
+				overlay.Size = UDim2.fromScale(1, 1)
+				overlay.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+				overlay.BackgroundTransparency = 0.45
+				overlay.ZIndex = 1
+				overlay.Parent = bg
+				
+				local corner = Instance.new("UICorner")
+				corner.CornerRadius = UDim.new(0, 10)
+				corner.Parent = bg
+				
+				local overlayCorner = Instance.new("UICorner")
+				overlayCorner.CornerRadius = UDim.new(0, 10)
+				overlayCorner.Parent = overlay
+			end
+		end
+	end
+end)
+
+-- ==========================================
+-- สร้างปุ่มเปิด-ปิดลอยบนหน้าจอ (สไตล์มือถือ)
+-- ==========================================
+local playerGui = player:WaitForChild("PlayerGui")
+if playerGui:FindFirstChild("MobileToggleGui") then
+	playerGui.MobileToggleGui:Destroy()
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "MobileToggleGui"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = playerGui
+
+local ToggleButton = Instance.new("TextButton")
+ToggleButton.Name = "ToggleButton"
+ToggleButton.Size = UDim2.new(0, 50, 0, 50)
+ToggleButton.Position = UDim2.new(0, 20, 0, 150)
+ToggleButton.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+ToggleButton.Text = "UI"
+ToggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+ToggleButton.TextSize = 16
+ToggleButton.Font = Enum.Font.SourceSansBold
+ToggleButton.Parent = ScreenGui
+
+local UICorner = Instance.new("UICorner")
+UICorner.CornerRadius = UDim.new(1, 0)
+UICorner.Parent = ToggleButton
+
+local UIStroke = Instance.new("UIStroke")
+UIStroke.Color = Color3.fromRGB(255, 255, 255)
+UIStroke.Transparency = 0.5
+UIStroke.Parent = ScreenGui
+
+ToggleButton.MouseButton1Click:Connect(function()
+	local currentState = Window:GetState()
+	Window:SetState(not currentState)
+end)
+
+-- สร้าง Tab Groups
+local tabGroups = { TabGroup1 = Window:TabGroup() }
+local tabs = { 
+	Main = tabGroups.TabGroup1:Tab({ Name = "Automation Hub", Image = "rbxassetid://18821914323" }),
+	Settings = tabGroups.TabGroup1:Tab({ Name = "Settings / Config", Image = "rbxassetid://10734950309" })
+}
+
+local sections = { 
+	LeftSection = tabs.Main:Section({ Side = "Left" }),
+	RightSection = tabs.Main:Section({ Side = "Right" }),
+	SettingsSection = tabs.Settings:Section({ Side = "Left" }),
+	ConfigSection = tabs.Settings:Section({ Side = "Right" })
+}
+
+sections.LeftSection:Header({ Name = "Main" })
+
+-- ==========================================
+-- ฟังก์ชันจัดการเบ็ด (แยกส่วนอิสระ)
+-- ==========================================
+local function GetRodList()
+    local rodList = {}
+    local addedNames = {}
+    
+    local character = player.Character
+    local backpack = player:FindFirstChildOfClass("Backpack") or player:FindFirstChild("Backpack")
+    
+    local function checkContainer(container)
+        if not container then return end
+        for _, item in ipairs(container:GetChildren()) do
+            if item:IsA("Tool") then
+                local itemName = item.Name
+                local lowerName = string.lower(itemName)
+                if (string.find(lowerName, "rod") or string.find(lowerName, "เบ็ด")) and not addedNames[itemName] then
+                    table.insert(rodList, itemName)
+                    addedNames[itemName] = true
+                end
+            end
+        end
+    end
+
+    checkContainer(character)
+    checkContainer(backpack)
+
+    if #rodList == 0 then
+        table.insert(rodList, "ไม่พบเบ็ดในกระเป๋า")
+    end
+
+    return rodList
+end
+
+sections.LeftSection:Header({ Name = "Rod Manager (ระบบเลือกและถือเบ็ด)" })
+
+local rodDropdown
+rodDropdown = sections.LeftSection:Dropdown({
+	Name = "เลือกเบ็ดที่ต้องการใช้งาน",
+	Multi = false,
+	Required = true,
+	Options = GetRodList(),
+	Default = GetRodList()[1],
+	Callback = function(Value)
+		selectedRodName = Value
+	end,
+}, "SelectedRodDropdown")
+
+sections.LeftSection:Button({
+	Name = "รีเฟรชรายชื่อเบ็ด",
+	Callback = function()
+		local updatedRods = GetRodList()
+		rodDropdown:SetOptions(updatedRods)
+		Window:Notify({ Title = "Rod Manager", Description = "อัปเดตรายชื่อเบ็ดเรียบร้อย!", Lifetime = 3 })
+	end,
+})
+
+sections.LeftSection:Toggle({
+	Name = "ออโต้ถือเบ็ดที่เลือก (Auto Equip)",
+	Default = false,
+	Callback = function(value)
+		autoEquipRodActive = value
+		if autoEquipRodActive then
+			Window:Notify({ Title = "Rod Manager", Description = "เปิดระบบถือเบ็ดออโต้แล้ว", Lifetime = 3 })
+			task.spawn(function()
+				while autoEquipRodActive do
+					local character = player.Character
+					local backpack = player:FindFirstChildOfClass("Backpack") or player:FindFirstChild("Backpack")
+					
+					if character and backpack and selectedRodName and selectedRodName ~= "ไม่พบเบ็ดในกระเป๋า" then
+						local alreadyEquipped = false
+						for _, item in ipairs(character:GetChildren()) do
+							if item:IsA("Tool") and item.Name == selectedRodName then
+								alreadyEquipped = true
+								break
+							end
+						end
+						
+						if not alreadyEquipped then
+							local tool = backpack:FindFirstChild(selectedRodName)
+							if tool then
+								local humanoid = character:FindFirstChildOfClass("Humanoid")
+								if humanoid then
+									humanoid:EquipTool(tool)
+								end
+							end
+						end
+					end
+					task.wait(1)
+				end
+			end)
+		else
+			Window:Notify({ Title = "Rod Manager", Description = "ปิดระบบถือเบ็ดออโต้แล้ว", Lifetime = 3 })
+		end
+	end,
+}, "AutoEquipRodToggle")
+-- ==========================================
+
+sections.LeftSection:Header({ Name = "Farm & Fishing Systems" })
+
+-- 1. Toggle สำหรับฟาร์ม Gem และ Candy อย่างเดียว
+sections.LeftSection:Toggle({
+	Name = "Auto Farm (Gem & Candy)",
+	Default = false,
+	Callback = function(value)
+		isGemFarmRunning = value
+		if isGemFarmRunning then
+			Window:Notify({ Title = "Auto Farm", Description = "เปิดระบบฟาร์ม Gem และ Candy แล้ว", Lifetime = 3 })
+			task.spawn(function()
+				while isGemFarmRunning do
+					local character = player.Character or player.CharacterAdded:Wait()
+					local rootPart = character:WaitForChild("HumanoidRootPart", 5)
+					
+					if rootPart then
+						-- ฟาร์ม Gem
+						for _, item in ipairs(Workspace:GetChildren()) do
+							if not isGemFarmRunning then break end
+							if item.Name == "Gem" then
+								local targetCFrame = nil
+								if item:IsA("BasePart") then
+									targetCFrame = item.CFrame
+								elseif item:IsA("Model") and item.PrimaryPart then
+									targetCFrame = item.PrimaryPart.CFrame
+								end
+								
+								if targetCFrame then
+									rootPart.CFrame = targetCFrame + Vector3.new(0, 3, 0)
+									gemsCollected = gemsCollected + 1
+									print("Gems Collected: " .. gemsCollected)
+									task.wait(0.25)
+								end
+							end
+						end
+						
+						-- ฟาร์ม HalloweenCandy
+						local candyFolder = Workspace:FindFirstChild("HalloweenCandy")
+						if candyFolder then
+							for _, item in ipairs(candyFolder:GetDescendants()) do
+								if not isGemFarmRunning then break end
+								if item:IsA("ProximityPrompt") or item:IsA("BasePart") or (item:IsA("Model") and item.PrimaryPart) then
+									if item:IsA("ProximityPrompt") then
+										pcall(function() fireproximityprompt(item) end)
+									elseif item:IsA("BasePart") then
+										rootPart.CFrame = item.CFrame + Vector3.new(0, 3, 0)
+										task.wait(0.2)
+									elseif item:IsA("Model") and item.PrimaryPart then
+										rootPart.CFrame = item.PrimaryPart.CFrame + Vector3.new(0, 3, 0)
+										task.wait(0.2)
+									end
+								end
+							end
+						end
+					end
+					task.wait(1)
+				end
+			end)
+		else
+			Window:Notify({ Title = "Auto Farm", Description = "ปิดระบบฟาร์ม Gem และ Candy แล้ว", Lifetime = 3 })
+		end
+	end,
+}, "AutoGemFarmToggle")
+
+-- 2. Toggle สำหรับตกปลาแยกต่างหาก (วาปไปจุดตกปลาและส่งรีเควสทันที)
+sections.LeftSection:Toggle({
+	Name = "Auto Fishing (วาปตกปลาอัตโนมัติ)",
+	Default = false,
+	Callback = function(value)
+		isFishingFarmRunning = value
+		if isFishingFarmRunning then
+			Window:Notify({ Title = "Auto Fishing", Description = "เปิดระบบตกปลาแล้ว!", Lifetime = 3 })
+			task.spawn(function()
+				while isFishingFarmRunning do
+					local character = player.Character or player.CharacterAdded:Wait()
+					local rootPart = character:WaitForChild("HumanoidRootPart", 5)
+					
+					if rootPart then
+						-- วาปไปจุดตกปลา
+						rootPart.CFrame = CFrame.new(5639.83447, 56.9984322, 1188.16711, 0, 0, 1, 0, 1, -0, -1, 0, 0)
+						
+						local fishingEvent = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("FishingRequestStart")
+						if fishingEvent then
+							pcall(function()
+								fishingEvent:FireServer(
+									Workspace.Scripted.PondAreas.PONDAREA1,
+									Vector3.new(5618.0849609375, 54.496589660644531, 1154.760009765625)
+								)
+							end)
+						end
+					end
+					task.wait(2)
+				end
+			end)
+		else
+			Window:Notify({ Title = "Auto Fishing", Description = "ปิดระบบตกปลาแล้ว", Lifetime = 3 })
+		end
+	end,
+}, "AutoFishingToggle")
+
+-- 3. Toggle สำหรับรัวคลิกตกปลา
+sections.LeftSection:Toggle({
+	Name = "Auto Fishing Click (รัวคลิก)",
+	Default = false,
+	Callback = function(value)
+		autoClickFishing = value
+		local fishingClickEvent = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("FishingClick")
+		
+		if autoClickFishing then
+			Window:Notify({ Title = "Fishing Click", Description = "เปิดระบบรัวคลิกตกปลาแล้ว!", Lifetime = 3 })
+			task.spawn(function()
+				while autoClickFishing do
+					if fishingClickEvent then
+						pcall(function()
+							fishingClickEvent:FireServer()
+						end)
+					end
+					task.wait(0.05)
+				end
+			end)
+		else
+			Window:Notify({ Title = "Fishing Click", Description = "ปิดระบบรัวคลิกตกปลาแล้ว", Lifetime = 3 })
+		end
+	end,
+}, "AutoFishingClickToggle")
+
+sections.RightSection:Header({ Name = "Store Boots" })
+
+-- Dropdown แบบเลือกได้หลายรายการ (Multi-Dropdown) สำหรับเลือก Offer 1-9
+sections.RightSection:Dropdown({
+	Name = "เลือก Offer ที่ต้องการซื้อออโต้",
+	Multi = true,
+	Required = false,
+	Options = {
+		"Offer1", "Offer2", "Offer3", "Offer4", "Offer5", 
+		"Offer6", "Offer7", "Offer8", "Offer9"
+	},
+	Default = {},
+	Callback = function(Value)
+		selectedOffers = Value
+	end,
+}, "AutoBuyOffersDropdown")
+
+-- Toggle สำหรับซื้อบูสต์อัตโนมัติเฉพาะ Offer ที่เลือก
+sections.RightSection:Toggle({
+	Name = "Auto Buy Selected Offers",
+	Default = false,
+	Callback = function(value)
+		autoBuyActive = value
+		local boostEvent = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("BoostsStorePurchase")
+		local allOffers = {
+			"Offer1", "Offer2", "Offer3", "Offer4", "Offer5", 
+			"Offer6", "Offer7", "Offer8", "Offer9"
+		}
+		
+		if autoBuyActive then
+			Window:Notify({ Title = "Auto Buy", Description = "เปิดใช้งานระบบซื้อ Offer ที่เลือกแล้ว!", Lifetime = 3 })
+			task.spawn(function()
+				while autoBuyActive do
+					for _, offerName in ipairs(allOffers) do
+						if not autoBuyActive then break end
+						
+						local isSelected = false
+						if type(selectedOffers) == "table" then
+							if selectedOffers[offerName] == true or table.find(selectedOffers, offerName) then
+								isSelected = true
+							end
+						end
+						
+						if isSelected then
+							pcall(function()
+								boostEvent:InvokeServer(offerName, "Cash")
+							end)
+							task.wait(1)
+						end
+					end
+					task.wait(0.5)
+				end
+			end)
+		else
+			Window:Notify({ Title = "Auto Buy", Description = "ปิดใช้งานระบบซื้อออโต้แล้ว", Lifetime = 3 })
+		end
+	end,
+}, "AutoBuyToggle")
+
+-- ==========================================
+-- เพิ่มใหม่: Halloween Shop Buy (PackI, PackII, PackIII)
+-- ==========================================
+sections.RightSection:Header({ Name = "Halloween Shop Automation" })
+
+sections.RightSection:Dropdown({
+	Name = "เลือก Halloween Pack ที่ต้องการซื้อ",
+	Multi = true,
+	Required = false,
+	Options = { "PackI", "PackII", "PackIII" },
+	Default = {},
+	Callback = function(Value)
+		selectedHalloweenPacks = Value
+	end,
+}, "HalloweenPackDropdown")
+
+sections.RightSection:Toggle({
+	Name = "Auto Buy Selected Halloween Packs",
+	Default = false,
+	Callback = function(value)
+		autoBuyHalloweenActive = value
+		local halloweenEvent = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("HalloweenShopBuy")
+		local allPacks = { "PackI", "PackII", "PackIII" }
+		
+		if autoBuyHalloweenActive then
+			Window:Notify({ Title = "Halloween Buy", Description = "เปิดระบบซื้อ Halloween Pack แล้ว!", Lifetime = 3 })
+			task.spawn(function()
+				while autoBuyHalloweenActive do
+					for _, packName in ipairs(allPacks) do
+						if not autoBuyHalloweenActive then break end
+						
+						local isSelected = false
+						if type(selectedHalloweenPacks) == "table" then
+							if selectedHalloweenPacks[packName] == true or table.find(selectedHalloweenPacks, packName) then
+								isSelected = true
+							end
+						end
+						
+						if isSelected and halloweenEvent then
+							pcall(function()
+								halloweenEvent:InvokeServer(packName)
+							end)
+							task.wait(1)
+						end
+					end
+					task.wait(0.5)
+				end
+			end)
+		else
+			Window:Notify({ Title = "Halloween Buy", Description = "ปิดระบบซื้อ Halloween Pack แล้ว", Lifetime = 3 })
+		end
+	end,
+}, "AutoBuyHalloweenToggle")
+
+-- ฟังก์ชัน Anti-Lag ในแท็บ Settings
+sections.SettingsSection:Header({ Name = "Performance Settings" })
+
+sections.SettingsSection:Toggle({
+	Name = "Anti-Lag (เพิ่ม FPS / ลดแลค)",
+	Default = false,
+	Callback = function(value)
+		if value then
+			Lighting.GlobalShadows = false
+			Lighting.FogEnd = 9e9
+			
+			for _, v in pairs(Lighting:GetChildren()) do
+				if v:IsA("PostEffect") or v:IsA("Atmosphere") or v:IsA("Sky") then
+					v.Enabled = false
+				end
+			end
+			
+			for _, v in pairs(Workspace:GetDescendants()) do
+				if v:IsA("ParticleEmitter") or v:IsA("Trail") or v:IsA("Fire") or v:IsA("Smoke") or v:IsA("Sparkles") then
+					v.Enabled = false
+				elseif v:IsA("BasePart") then
+					v.Material = Enum.Material.SmoothPlastic
+					v.CastShadow = false
+				end
+			end
+			
+			Window:Notify({ Title = "Anti-Lag", Description = "เปิดโหมดลดแลคสำเร็จ!", Lifetime = 3 })
+		else
+			Lighting.GlobalShadows = true
+			for _, v in pairs(Lighting:GetChildren()) do
+				if v:IsA("PostEffect") or v:IsA("Atmosphere") or v:IsA("Sky") then
+					v.Enabled = true
+				end
+			end
+			Window:Notify({ Title = "Anti-Lag", Description = "ปิดโหมดลดแลคแล้ว", Lifetime = 3 })
+		end
+	end,
+}, "AntiLagToggle")
+
+-- ==========================================
+-- ใช้ระบบ Config ดั้งเดิมที่เสถียรที่สุดของ MacLib
+-- ==========================================
+MacLib:SetFolder("MaclibScriptConfig")
+
+-- คำสั่งนี้จะสร้างปุ่มเซฟ, โหลด, และตัวจัดการไฟล์ config ให้เองแบบอัตโนมัติ
+tabs.Settings:InsertConfigSection("Right")
+
+-- โหลด Config อัตโนมัติ (ถ้าเปิด Autoload ไว้)
+MacLib:LoadAutoLoadConfig()
+
+tabs.Main:Select()
