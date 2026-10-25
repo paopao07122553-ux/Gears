@@ -15,6 +15,7 @@ local isGemFarmRunning = false
 local isFishingFarmRunning = false
 local autoBuyActive = false
 local autoBuyHalloweenActive = false
+local isAutoRebirthRunning = false -- ตัวแปรระบบจุติอัตโนมัติ
 local autoClickFishing = false
 local autoEquipRodActive = false
 local selectedRodName = ""
@@ -130,7 +131,7 @@ local sections = {
 	ConfigSection = tabs.Settings:Section({ Side = "Right" })
 }
 
-sections.LeftSection:Header({ Name = "Main" })
+sections.LeftSection:Header({ Name = "Main Automation" })
 
 -- ==========================================
 -- ฟังก์ชันจัดการเบ็ด (แยกส่วนอิสระ)
@@ -356,7 +357,38 @@ sections.LeftSection:Toggle({
 	end,
 }, "AutoFishingClickToggle")
 
-sections.RightSection:Header({ Name = "Store Boots" })
+-- ==========================================
+-- เพิ่มใหม่: Auto Rebirth (ระบบจุติอัตโนมัติ)
+-- ==========================================
+sections.LeftSection:Header({ Name = "Rebirth Automation" })
+
+sections.LeftSection:Toggle({
+	Name = "Auto Rebirth (จุติอัตโนมัติ)",
+	Default = false,
+	Callback = function(value)
+		isAutoRebirthRunning = value
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		
+		if isAutoRebirthRunning then
+			Window:Notify({ Title = "Auto Rebirth", Description = "เปิดระบบจุติอัตโนมัติแล้ว!", Lifetime = 3 })
+			task.spawn(function()
+				while isAutoRebirthRunning do
+					if remotes and remotes:FindFirstChild("RebirthGetState") and remotes:FindFirstChild("RebirthPurchase") then
+						pcall(function()
+							remotes.RebirthGetState:InvokeServer(true)
+							remotes.RebirthPurchase:InvokeServer("Cash")
+						end)
+					end
+					task.wait(10)
+				end
+			end)
+		else
+			Window:Notify({ Title = "Auto Rebirth", Description = "ปิดระบบจุติอัตโนมัติแล้ว", Lifetime = 3 })
+		end
+	end,
+}, "AutoRebirthToggle")
+
+sections.RightSection:Header({ Name = "Store Automation" })
 
 -- Dropdown แบบเลือกได้หลายรายการ (Multi-Dropdown) สำหรับเลือก Offer 1-9
 sections.RightSection:Dropdown({
@@ -415,9 +447,7 @@ sections.RightSection:Toggle({
 	end,
 }, "AutoBuyToggle")
 
--- ==========================================
--- เพิ่มใหม่: Halloween Shop Buy (PackI, PackII, PackIII)
--- ==========================================
+-- Halloween Shop Buy (PackI, PackII, PackIII)
 sections.RightSection:Header({ Name = "Halloween Shop Automation" })
 
 sections.RightSection:Dropdown({
