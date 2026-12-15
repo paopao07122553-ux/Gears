@@ -1,0 +1,234 @@
+local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local LocalPlayer = Players.LocalPlayer
+
+-- การตั้งค่าเริ่มต้น (เปิดใช้งานไว้ตั้งแต่เริ่มรัน)
+local Config = {
+    WebhookURL = "",
+    Enabled = true, -- เปิดไว้เลย
+    Interval = 600  -- 600 วินาที = 10 นาที
+}
+
+-- ==========================================
+-- 1. ฟังก์ชันจัดการตัวเลข & ดึงค่าเพชร
+-- ==========================================
+local function formatNumber(n)
+    local left, num, right = string.match(tostring(math.floor(n)), '^([^%d]*%d)(%d*)(.-)$')
+    return left .. (num:reverse():gsub('(%d%d%d)', '%1,'):reverse()) .. right
+end
+
+-- แปลงตัวเลขที่มีตัวย่อ (เช่น 1.5K, 2.3M) เป็นตัวเลขเต็ม
+local function parseSuffix(str)
+    if type(str) == "number" then return str end
+    local clean = tostring(str):gsub(",", ""):gsub("%s+", "")
+    local numStr, suffix = clean:match("^([%d%.]+)([KMBTkmbt]?)$")
+    local num = tonumber(numStr)
+    if not num then return 0 end
+    
+    local multipliers = {
+        k = 1e3, m = 1e6, b = 1e9, t = 1e12
+    }
+    return num * (multipliers[suffix:lower()] or 1)
+end
+
+-- ⚠️ แก้ไขจุดนี้ให้ตรงกับ Path เก็บเพชรของเกมที่คุณเล่น
+local function getCurrentGems()
+    -- แบบที่ 1: ดึงจาก leaderstats
+    local stats = LocalPlayer:FindFirstChild("leaderstats")
+    if stats then
+        local gemObj = stats:FindFirstChild("Gems") or stats:FindFirstChild("Diamonds")
+        if gemObj then return parseSuffix(gemObj.Value) end
+    end
+    
+    -- แบบที่ 2: ดึงจาก UI (เอาเครื่องหมาย --[[ และ ]] ออกแล้วแก้ Path ให้ตรงกับเกม)
+    --[[
+    local gemLabel = LocalPlayer.PlayerGui.MainUI.GemFrame.Amount
+    return parseSuffix(gemLabel.Text)
+    ]]
+    
+    return 0
+end
+
+-- ==========================================
+-- 2. ฟังก์ชันส่ง Webhook
+-- ==========================================
+local function sendWebhook(earned, current, isTest)
+    if Config.WebhookURL == "" or not string.find(Config.WebhookURL, "discord.com/api/webhooks") then
+        warn("[Gem Tracker] ยังไม่ได้ใส่ลิงก์ Webhook หรือลิงก์ไม่ถูกต้อง!")
+        return false
+    end
+
+    local embed = {
+        title = isTest and "🔔 ทดสอบการเชื่อมต่อ Gem Tracker" or "💎 สรุปยอดฟาร์มเพชร (รอบ 10 นาที)",
+        color = isTest and 16776960 or 3447003,
+        fields = {
+            { name = "👤 ผู้เล่น", value = "||" .. LocalPlayer.Name .. "||", inline = true },
+            { name = "📈 ได้รับในรอบนี้", value = "**+" .. formatNumber(earned) .. "** 💎", inline = true },
+            { name = "💰 เพชรรวมทั้งหมด", value = formatNumber(current) .. " 💎", inline = false },
+            { name = "⚡ เรทเฉลี่ยต่อชั่วโมง", value = "~" .. formatNumber(earned * 6) .. " 💎 / ชม.", inline = false }
+        },
+        footer = { text = "Standalone Gem Webhook Tracker" },
+        timestamp = DateTime.now():ToIsoDate()
+    }
+
+    local requestFunc = (syn and syn.request) or (http and http.request) or http_request or (fluxus and fluxus.request) or request
+    if requestFunc then
+        requestFunc({
+            Url = Config.WebhookURL,
+            Method = "POST",
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = HttpService:JSONEncode({ username = "Gem Tracker", embeds = { embed } })
+        })
+        return true
+    end
+    return false
+end
+
+-- ==========================================
+-- 3. สร้างหน้าต่าง UI (ลากย้ายได้)
+-- ==========================================
+if CoreGui:FindFirstChild("GemTrackerUI") then
+    CoreGui.GemTrackerUI:Destroy()
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "GemTrackerUI"
+ScreenGui.Parent = CoreGui
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = UDim2.new(0, 280, 0, 185)
+MainFrame.Position = UDim2.new(0.5, -140, 0.3, 0)
+MainFrame.BackgroundColor3 = Color3.fromRGB(25, 27, 35)
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Draggable = true
+MainFrame.Parent = ScreenGui
+
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 8)
+
+-- หัวข้อด้านบน
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, 0, 0, 32)
+Title.BackgroundColor3 = Color3.fromRGB(35, 38, 50)
+Title.Text = "  💎 Gem Webhook (10 Min)"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 13
+Title.Parent = MainFrame
+
+Instance.new("UICorner", Title).CornerRadius = UDim.new(0, 8)
+
+-- ช่องกรอก Webhook
+local UrlBox = Instance.new("TextBox")
+UrlBox.Size = UDim2.new(0.9, 0, 0, 32)
+UrlBox.Position = UDim2.new(0.05, 0, 0.23, 0)
+UrlBox.BackgroundColor3 = Color3.fromRGB(40, 44, 58)
+UrlBox.PlaceholderText = "วางลิงก์ Discord Webhook ที่นี่..."
+UrlBox.Text = Config.WebhookURL
+UrlBox.TextColor3 = Color3.fromRGB(220, 220, 220)
+UrlBox.Font = Enum.Font.Gotham
+UrlBox.TextSize = 11
+UrlBox.ClearTextOnFocus = false
+UrlBox.TextTruncate = Enum.TextTruncate.AtEnd
+UrlBox.Parent = MainFrame
+Instance.new("UICorner", UrlBox).CornerRadius = UDim.new(0, 6)
+
+UrlBox:GetPropertyChangedSignal("Text"):Connect(function()
+    Config.WebhookURL = UrlBox.Text
+end)
+
+-- ปุ่มเปิด-ปิดการทำงาน (ตั้งสีเขียวเป็นค่าเริ่มต้นตาม Config.Enabled = true)
+local ToggleBtn = Instance.new("TextButton")
+ToggleBtn.Size = UDim2.new(0.55, 0, 0, 32)
+ToggleBtn.Position = UDim2.new(0.05, 0, 0.47, 0)
+ToggleBtn.BackgroundColor3 = Config.Enabled and Color3.fromRGB(50, 180, 90) or Color3.fromRGB(200, 60, 60)
+ToggleBtn.Text = Config.Enabled and "สถานะ: กำลังนับ (ON)" or "สถานะ: ปิดอยู่ (OFF)"
+ToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ToggleBtn.Font = Enum.Font.GothamBold
+ToggleBtn.TextSize = 12
+ToggleBtn.Parent = MainFrame
+Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 6)
+
+-- ปุ่มทดสอบส่ง Webhook
+local TestBtn = Instance.new("TextButton")
+TestBtn.Size = UDim2.new(0.32, 0, 0, 32)
+TestBtn.Position = UDim2.new(0.63, 0, 0.47, 0)
+TestBtn.BackgroundColor3 = Color3.fromRGB(60, 120, 210)
+TestBtn.Text = "ทดสอบส่ง"
+TestBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+TestBtn.Font = Enum.Font.GothamBold
+TestBtn.TextSize = 12
+TestBtn.Parent = MainFrame
+Instance.new("UICorner", TestBtn).CornerRadius = UDim.new(0, 6)
+
+-- ข้อความแสดงสถานะและเวลานับถอยหลัง
+local StatusLabel = Instance.new("TextLabel")
+StatusLabel.Size = UDim2.new(0.9, 0, 0, 38)
+StatusLabel.Position = UDim2.new(0.05, 0, 0.71, 0)
+StatusLabel.BackgroundTransparency = 1
+StatusLabel.Text = "เริ่มนับเวลาแล้ว...\nเพชรปัจจุบัน: " .. formatNumber(getCurrentGems())
+StatusLabel.TextColor3 = Color3.fromRGB(170, 180, 200)
+StatusLabel.Font = Enum.Font.Gotham
+StatusLabel.TextSize = 11
+StatusLabel.TextYAlignment = Enum.TextYAlignment.Top
+StatusLabel.Parent = MainFrame
+
+-- ==========================================
+-- 4. ระบบการทำงานและการควบคุมปุ่ม
+-- ==========================================
+TestBtn.MouseButton1Click:Connect(function()
+    Config.WebhookURL = UrlBox.Text
+    local ok = sendWebhook(0, getCurrentGems(), true)
+    TestBtn.Text = ok and "ส่งแล้ว!" or "ลิงก์ผิด!"
+    task.wait(1.5)
+    TestBtn.Text = "ทดสอบส่ง"
+end)
+
+ToggleBtn.MouseButton1Click:Connect(function()
+    Config.WebhookURL = UrlBox.Text
+    Config.Enabled = not Config.Enabled
+    
+    if Config.Enabled then
+        ToggleBtn.BackgroundColor3 = Color3.fromRGB(50, 180, 90)
+        ToggleBtn.Text = "สถานะ: กำลังนับ (ON)"
+    else
+        ToggleBtn.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
+        ToggleBtn.Text = "สถานะ: ปิดอยู่ (OFF)"
+        StatusLabel.Text = "หยุดทำงานชั่วคราว\nเพชรปัจจุบัน: " .. formatNumber(getCurrentGems())
+    end
+end)
+
+-- ลูปนับถอยหลัง 10 นาที (เริ่มทำงานทันทีที่รัน)
+task.spawn(function()
+    task.wait(2)
+    while true do
+        if Config.Enabled then
+            local startGems = getCurrentGems()
+            local timeLeft = Config.Interval
+            
+            while timeLeft > 0 and Config.Enabled do
+                local mins = math.floor(timeLeft / 60)
+                local secs = timeLeft % 60
+                local current = getCurrentGems()
+                local diff = current - startGems
+                
+                StatusLabel.Text = string.format(
+                    "ส่งในอีก: %02d:%02d | ได้มาแล้ว: +%s\nเพชรปัจจุบัน: %s",
+                    mins, secs, formatNumber(diff), formatNumber(current)
+                )
+                
+                task.wait(1)
+                timeLeft -= 1
+            end
+            
+            if Config.Enabled and timeLeft <= 0 then
+                local endGems = getCurrentGems()
+                sendWebhook(endGems - startGems, endGems, false)
+            end
+        else
+            task.wait(0.5)
+        end
+    end
+end)
